@@ -12,7 +12,7 @@ Browser  --fetch /tickets-->  app.py  --list_tickets()-->  TicketApp  --list_tic
 Browser  <--JSON-----------  app.py  <--list of dicts---  TicketApp  <--list of dicts---  db.py  <--rows--
 ```
 
-Each layer only calls the one below it. The page routes (`/`, `/submit`, `/queue`, `/ticket`) return HTML with **no ticket data in it**; the page's JavaScript asks the API for the data after it loads. This is the same pattern as the voting app.
+Each layer only calls the one below it. The page routes (`/`, `/submit`, `/queue`, `/ticket`) return HTML with **no ticket data in it**; the page's JavaScript asks the API for the data after it loads. This is the same pattern as the voting app. The API allows any origin, so a page served from somewhere else can call it.
 
 Because SQL lives only in `db.py`, ticket rules and routes do not open PostgreSQL themselves.
 

@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
+from flask_cors import CORS
 
 from tickets.tickets import NotFoundError, TicketApp, UnavailableError, ValidationError
 
@@ -66,6 +67,9 @@ def _json_body():
 def create_app(ticket_app: TicketApp, show_ads: bool = True) -> Flask:
     """Build the Flask app and add routes."""
     app = Flask(__name__)
+    # Pages are a different origin. This API has no cookies and no login.
+    # send_wildcard makes the header "*", rather than echoing the caller's Origin.
+    CORS(app, origins="*", send_wildcard=True)
 
     @app.context_processor
     def page_settings():

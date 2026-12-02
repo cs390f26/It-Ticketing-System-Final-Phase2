@@ -222,3 +222,22 @@ def test_routes_when_database_down(client, monkeypatch, method, path, kwargs):
     assert response.get_json() == {
         "error": {"code": "SERVICE_UNAVAILABLE", "message": "Service unavailable"}
     }
+
+
+def test_cors_allows_any_origin(client):
+    response = client.get("/tickets", headers={"Origin": "http://127.0.0.1:8080"})
+    assert response.headers["Access-Control-Allow-Origin"] == "*"
+
+
+def test_create_preflight(client):
+    response = client.options(
+        "/tickets",
+        headers={
+            "Origin": "http://example.com",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["Access-Control-Allow-Origin"] == "*"
+    assert "POST" in response.headers["Access-Control-Allow-Methods"]
