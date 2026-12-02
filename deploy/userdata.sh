@@ -1,88 +1,48 @@
 #!/bin/bash
-# Paste this file into the instance User data field. Cloud-init runs it
-# once as root on first boot. Output is written to /var/log/cloud-init-output.log.
+# Cloud-init runs this once as root on first boot. The launch template
+# downloads it from GitHub main and runs it. Output goes to
+# /var/log/cloud-init-output.log.
 #
-# Keep this shebang as the first line. In the AWS console, insert the next
-# line immediately after it, before any other command. Do not put it above
-# the shebang, and do not commit the password into this file:
-#   export POSTGRES_PASSWORD='the-app-password-you-chose'
+# The template must export these before calling this script. Do not commit
+# them, and do not put the database password in this file:
+#   POSTGRES_HOST       RDS endpoint
+#   POSTGRES_SECRET_ID  Secrets Manager secret id
+#   AWS_REGION          region of that secret and the database
 #
-# PostgreSQL and gunicorn run on this instance.
+# gunicorn on this instance reads the secret at startup. PostgreSQL runs on RDS.
 
 # Stop on the first failed command, unset variable, or failed command in a pipeline.
 set -euo pipefail
 
-# Injected at launch. This script writes it to a mode-600 .env. It is not stored in git.
-if [ -z "${POSTGRES_PASSWORD:-}" ]; then
-  echo "POSTGRES_PASSWORD is required (tickets user password)" >&2
+if [ -z "${POSTGRES_HOST:-}" ]; then
+  echo "POSTGRES_HOST is required (RDS endpoint)" >&2
+  exit 1
+fi
+if [ -z "${POSTGRES_SECRET_ID:-}" ]; then
+  echo "POSTGRES_SECRET_ID is required" >&2
+  exit 1
+fi
+region="${AWS_REGION:-${AWS_DEFAULT_REGION:-}}"
+if [ -z "$region" ]; then
+  echo "AWS_REGION or AWS_DEFAULT_REGION is required" >&2
   exit 1
 fi
 
-# This testing repo. Push before launch; the instance clones whatever is on GitHub.
+# This repo. Push before launch; the instance clones whatever is on GitHub.
 REPO_URL="https://github.com/cs390f26/It-Ticketing-System-Final-Phase2.git"
 
 APP_DIR=/home/ec2-user/it-ticket-system-monolith
-PG_DATA=/var/lib/pgsql/data
+postgres_port="${POSTGRES_PORT:-5432}"
+postgres_user="${POSTGRES_USER:-tickets}"
+postgres_database="${POSTGRES_DATABASE:-tickets}"
 
 # Amazon Linux 2023. python3.12 is the version this app requires.
 # python3.12-pip supplies ensurepip, which `python3.12 -m venv` needs.
-# postgresql15-server provides the database. postgresql15 provides psql and libpq,
-# which psycopg loads from the system.
+# postgresql15 provides libpq, which psycopg loads from the system.
+# The database server is RDS, so postgresql15-server is not installed.
 # Do not install the curl package. Amazon Linux already has curl-minimal,
 # and the full curl package conflicts with it. curl-minimal provides curl.
-yum install -y python3.12 python3.12-pip git postgresql15 postgresql15-server
-
-# The data directory and config files are created here. They do not exist before this.
-postgresql-setup --initdb
-
-# Bind to loopback only. listen_addresses is read when the server starts.
-if grep -Eq '^#?listen_addresses' "$PG_DATA/postgresql.conf"; then
-  sed -i -E "s/^#?listen_addresses.*/listen_addresses = 'localhost'/" "$PG_DATA/postgresql.conf"
-else
-  echo "listen_addresses = 'localhost'" >> "$PG_DATA/postgresql.conf"
-fi
-if grep -Eq '^#?password_encryption' "$PG_DATA/postgresql.conf"; then
-  sed -i -E "s/^#?password_encryption.*/password_encryption = 'scram-sha-256'/" "$PG_DATA/postgresql.conf"
-else
-  echo "password_encryption = 'scram-sha-256'" >> "$PG_DATA/postgresql.conf"
-fi
-
-# Local socket: the postgres OS user administers the cluster with peer auth.
-# TCP from this machine uses a password. Other addresses have no allow rule.
-cat > "$PG_DATA/pg_hba.conf" <<'EOF'
-local   all             all                                     peer
-host    all             all             127.0.0.1/32            scram-sha-256
-host    all             all             ::1/128                 scram-sha-256
-EOF
-chown postgres:postgres "$PG_DATA/pg_hba.conf"
-chmod 600 "$PG_DATA/pg_hba.conf"
-
-# AL2023's own packages use postgresql.service. Some installs use postgresql-15.
-if systemctl cat postgresql.service >/dev/null 2>&1; then
-  PG_UNIT=postgresql
-elif systemctl cat postgresql-15.service >/dev/null 2>&1; then
-  PG_UNIT=postgresql-15
-else
-  echo "PostgreSQL service unit was not installed" >&2
-  exit 1
-fi
-systemctl enable --now "$PG_UNIT"
-
-for _ in $(seq 1 30); do
-  if sudo -u postgres pg_isready --quiet; then
-    break
-  fi
-  sleep 2
-done
-sudo -u postgres pg_isready --quiet
-
-# Escape single quotes so the password is a SQL string.
-app_sql_password=$(printf '%s' "$POSTGRES_PASSWORD" | sed "s/'/''/g")
-sudo -u postgres psql --dbname=postgres <<SQL
-CREATE ROLE tickets LOGIN PASSWORD '${app_sql_password}' CREATEDB;
-CREATE DATABASE tickets OWNER tickets;
-GRANT CONNECT ON DATABASE postgres TO tickets;
-SQL
+yum install -y python3.12 python3.12-pip git postgresql15
 
 git clone "$REPO_URL" "$APP_DIR"
 cd "$APP_DIR"
@@ -93,42 +53,23 @@ python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install -e .
 
-# gunicorn and init_db run as ec2-user, so that user must own the app tree.
+# gunicorn runs as ec2-user, so that user must own the app tree.
 chown -R ec2-user:ec2-user "$APP_DIR"
 
-# git ignores .env. systemd reads this file; the unit itself has no password.
+# git ignores .env. systemd reads this file. The password is not written here.
+# launch() reads POSTGRES_SECRET_ID and loads the password from Secrets Manager.
 umask 077
 printf '%s\n' \
-  'POSTGRES_HOST=127.0.0.1' \
-  'POSTGRES_PORT=5432' \
-  'POSTGRES_USER=tickets' \
-  "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}" \
-  'POSTGRES_DATABASE=tickets' \
+  "POSTGRES_HOST=${POSTGRES_HOST}" \
+  "POSTGRES_PORT=${postgres_port}" \
+  "POSTGRES_USER=${postgres_user}" \
+  "POSTGRES_DATABASE=${postgres_database}" \
+  "POSTGRES_SECRET_ID=${POSTGRES_SECRET_ID}" \
+  "AWS_REGION=${region}" \
   > "$APP_DIR/.env"
 chown ec2-user:ec2-user "$APP_DIR/.env"
 chmod 600 "$APP_DIR/.env"
 umask 022
-
-# PostgreSQL is started above. Retry in case it is still accepting its first connections.
-ok=0
-for _ in $(seq 1 30); do
-  if sudo -u ec2-user env \
-    POSTGRES_HOST=127.0.0.1 \
-    POSTGRES_PORT=5432 \
-    POSTGRES_USER=tickets \
-    POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
-    POSTGRES_DATABASE=tickets \
-    "$APP_DIR/.venv/bin/python" "$APP_DIR/scripts/init_db.py"
-  then
-    ok=1
-    break
-  fi
-  sleep 2
-done
-if [ "$ok" != 1 ]; then
-  echo "PostgreSQL on 127.0.0.1 did not become ready" >&2
-  exit 1
-fi
 
 # Ports below 1024 normally require root. gunicorn runs as ec2-user.
 # This lets that user bind port 80. The file keeps the setting across reboots.
@@ -136,11 +77,12 @@ sysctl -w net.ipv4.ip_unprivileged_port_start=80
 printf '%s\n' 'net.ipv4.ip_unprivileged_port_start=80' > /etc/sysctl.d/50-unprivileged-port.conf
 
 # Install the unit from this script. The cloned repo can be an older copy.
+# launch() creates the tables. Restart=on-failure retries if RDS is not ready yet.
 cat > /etc/systemd/system/it-ticket-system.service <<EOF
 [Unit]
 Description=IT ticket system (gunicorn)
-After=network-online.target ${PG_UNIT}.service
-Wants=network-online.target ${PG_UNIT}.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple

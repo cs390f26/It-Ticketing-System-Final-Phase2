@@ -4,12 +4,15 @@ Connection setup and SQL stay in this module so ticket rules and HTTP routes
 do not depend on the database.
 """
 
+import json
 import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import boto3
 import psycopg
+from botocore.exceptions import BotoCoreError, ClientError
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
 
@@ -111,16 +114,43 @@ def config_from_env(database: str | None = None) -> DbConfig:
     file is loaded first. Existing environment variables are kept, so a
     password set by the shell, systemd, or CI is not replaced. Pass database
     to use a different name (tests do this) while keeping the other settings.
+
+    When POSTGRES_SECRET_ID is set, the password comes from that Secrets
+    Manager secret instead of POSTGRES_PASSWORD. The secret value is JSON
+    with a password field. AWS_REGION or AWS_DEFAULT_REGION selects the
+    client region when one of them is set.
     """
     # src/db.py lives in src/, so parents[1] is the repo root.
     load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    secret_id = os.environ.get("POSTGRES_SECRET_ID")
+    if secret_id:
+        password = _password_from_secret(secret_id)
+    else:
+        password = os.environ.get("POSTGRES_PASSWORD", "")
     return DbConfig(
         host=os.environ.get("POSTGRES_HOST", "127.0.0.1"),
         port=int(os.environ.get("POSTGRES_PORT", "5432")),
         user=os.environ.get("POSTGRES_USER", "tickets"),
-        password=os.environ.get("POSTGRES_PASSWORD", ""),
+        password=password,
         database=database if database is not None else os.environ.get("POSTGRES_DATABASE", "tickets"),
     )
+
+
+def _password_from_secret(secret_id: str) -> str:
+    """Return the password field from a Secrets Manager JSON secret."""
+    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+    client_kwargs = {"region_name": region} if region else {}
+    try:
+        response = boto3.client("secretsmanager", **client_kwargs).get_secret_value(
+            SecretId=secret_id
+        )
+        payload = json.loads(response["SecretString"])
+        password = payload["password"]
+    except (BotoCoreError, ClientError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise UnavailableError("Service unavailable") from exc
+    if not isinstance(password, str) or password == "":
+        raise UnavailableError("Service unavailable")
+    return password
 
 
 def connect(config: DbConfig) -> psycopg.Connection:
