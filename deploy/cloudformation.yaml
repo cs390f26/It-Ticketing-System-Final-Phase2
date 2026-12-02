@@ -1,0 +1,178 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Load balancer, target group, launch template, Auto Scaling group, and
+  security groups for the IT ticket API. The load balancer accepts HTTP from
+  the internet and forwards it to the target group. The group runs 1 to 3
+  API instances. Instances accept HTTP only from the load balancer, plus SSH.
+  The target group checks GET /health on port 80. Boot still requires
+  POSTGRES_PASSWORD, which this template does not contain.
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: The learner lab default VPC. The security groups, target group, and load balancer use it.
+
+  SubnetIdA:
+    Type: AWS::EC2::Subnet::Id
+    Description: The default subnet in us-east-1a.
+
+  SubnetIdB:
+    Type: AWS::EC2::Subnet::Id
+    Description: The default subnet in us-east-1b.
+
+Resources:
+  # Front door. Users and hey reach the load balancer on port 80.
+  # Instances are not in this group.
+  BalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: it-ticket-balancer-sg
+      GroupDescription: HTTP to the IT ticket load balancer.
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: HTTP
+
+  # API instances. Port 80 is open only to the load balancer group, so the
+  # instances are not directly reachable from the internet. Port 22 stays
+  # open for SSH with the vockey key.
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: it-ticket-instance-sg
+      GroupDescription: SSH and HTTP from the IT ticket load balancer.
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+          Description: SSH
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !GetAtt BalancerSecurityGroup.GroupId
+          Description: HTTP from the load balancer
+
+  # Where the load balancer will send API requests. Empty until an Auto
+  # Scaling group registers instances. A target stays in service only while
+  # GET /health returns 200.
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: it-ticket-target-group
+      Port: 80
+      Protocol: HTTP
+      VpcId: !Ref VpcId
+      HealthCheckPath: /health
+      TargetType: instance
+
+  # Public HTTP entry. An application load balancer needs two subnets in
+  # different availability zones. No instances are registered yet, so the
+  # DNS name will not serve the app.
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: it-ticket-load-balancer
+      Scheme: internet-facing
+      Type: application
+      IpAddressType: ipv4
+      SecurityGroups:
+        - !GetAtt BalancerSecurityGroup.GroupId
+      Subnets:
+        - !Ref SubnetIdA
+        - !Ref SubnetIdB
+
+  # Every request on port 80 is forwarded to the target group.
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  # Recipe for each API instance. The Auto Scaling group below is what
+  # starts instances from this recipe. On boot the instance downloads
+  # userdata.sh from GitHub main and runs it. That script exits unless
+  # POSTGRES_PASSWORD is already set. This template does not contain the
+  # password.
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: it-ticket-launch-template
+      LaunchTemplateData:
+        ImageId: "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}"
+        InstanceType: t3.micro
+        KeyName: vockey
+        IamInstanceProfile:
+          Name: LabInstanceProfile
+        SecurityGroupIds:
+          - !GetAtt InstanceSecurityGroup.GroupId
+        UserData:
+          Fn::Base64: |
+            #!/bin/bash
+            set -euo pipefail
+            curl -fsSL "https://raw.githubusercontent.com/cs390f26/It-Ticketing-System-Final-Phase2/main/deploy/userdata.sh" \
+              -o /tmp/it-ticket-userdata.sh
+            bash /tmp/it-ticket-userdata.sh
+
+  # Starts one instance and may grow to three. Instances register with the
+  # target group. ELB health checks use GET /health. The grace period gives
+  # userdata time to install before a failing check replaces the instance.
+  AutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn:
+      - Listener
+    Properties:
+      AutoScalingGroupName: it-ticket-auto-scaling
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      VPCZoneIdentifier:
+        - !Ref SubnetIdA
+        - !Ref SubnetIdB
+      TargetGroupARNs:
+        - !Ref TargetGroup
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 300
+      MinSize: "1"
+      MaxSize: "3"
+      DesiredCapacity: "1"
+
+  # Adds instances when average CPU across the group stays above 50 percent,
+  # and removes them when it falls. The group never goes outside 1 to 3.
+  CpuScalingPolicy:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref AutoScalingGroup
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+        TargetValue: 50
+
+Outputs:
+  BalancerSecurityGroupId:
+    Description: Security group for the load balancer.
+    Value: !GetAtt BalancerSecurityGroup.GroupId
+  InstanceSecurityGroupId:
+    Description: Security group for the API instances.
+    Value: !GetAtt InstanceSecurityGroup.GroupId
+  TargetGroupArn:
+    Description: Target group for the API instances. Health check path is /health.
+    Value: !Ref TargetGroup
+  LoadBalancerDNSName:
+    Description: DNS name of the load balancer.
+    Value: !GetAtt LoadBalancer.DNSName
+  LaunchTemplateId:
+    Description: Launch template used by the Auto Scaling group.
+    Value: !Ref LaunchTemplate
+  AutoScalingGroupName:
+    Description: Auto Scaling group that runs 1 to 3 API instances.
+    Value: !Ref AutoScalingGroup
