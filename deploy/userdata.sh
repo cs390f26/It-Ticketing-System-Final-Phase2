@@ -19,7 +19,7 @@ if [ -z "${POSTGRES_PASSWORD:-}" ]; then
 fi
 
 # This testing repo. Push before launch; the instance clones whatever is on GitHub.
-REPO_URL="https://github.com/RD123123/It-Ticketing-System-Final-temp-.git"
+REPO_URL="https://github.com/cs390f26/It-Ticketing-System-Final-Phase2.git"
 
 APP_DIR=/home/ec2-user/it-ticket-system-monolith
 PG_DATA=/var/lib/pgsql/data

@@ -10,7 +10,7 @@ The Flask app and PostgreSQL 15 run on **one EC2 instance**. gunicorn serves HTT
 `deploy/userdata.sh` clones this testing repository:
 
 ```
-REPO_URL="https://github.com/RD123123/It-Ticketing-System-Final-temp-.git"
+REPO_URL="https://github.com/cs390f26/It-Ticketing-System-Final-Phase2.git"
 ```
 
 Push before you launch. The instance clones whatever is on GitHub at boot, so unpushed commits are not deployed. The files are placed in `/home/ec2-user/it-ticket-system-monolith` so the systemd unit path stays the same.
