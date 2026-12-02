@@ -33,28 +33,31 @@ Cloud-init runs the script once, as root, on first boot. The steps are:
 
 ## Launch
 
-Use an AWS Academy Learner Lab session that is started. The AWS CLI in that session must be using the lab credentials.
+Use an AWS Academy Learner Lab session that is started, in `us-east-1`. The AWS CLI in that session must be using the lab credentials. The stack name is `it-ticket-lb`. Each new lab has a new VPC, so do not reuse an old load balancer hostname.
 
-Find the default VPC and two subnets in different Availability Zones, then create the stack:
-
-```bash
-aws cloudformation create-stack \
-  --stack-name it-ticket \
-  --template-body file://deploy/cloudformation.yaml \
-  --parameters \
-    ParameterKey=VpcId,ParameterValue=vpc-YOUR_VPC \
-    ParameterKey=SubnetIdA,ParameterValue=subnet-IN-ONE-AZ \
-    ParameterKey=SubnetIdB,ParameterValue=subnet-IN-ANOTHER-AZ
-```
-
-RDS takes several minutes. The stack is ready when this prints `CREATE_COMPLETE`:
+`deploy/create-stack.sh` looks up the default VPC and the default subnets in `us-east-1a` and `us-east-1b`, prints those ids, creates the stack, and waits until it is ready. RDS takes several minutes. The script then prints that the stack is `CREATE_COMPLETE`.
 
 ```bash
-aws cloudformation describe-stacks --stack-name it-ticket \
-  --query 'Stacks[0].StackStatus' --output text
+./deploy/create-stack.sh
 ```
 
-Open the `LoadBalancerDNSName` output in a browser. `http://LOAD_BALANCER_DNS/health` returns `{"status":"ok"}` when that instance can query RDS. The RDS hostname is private. It is not a page you can open.
+`deploy/check-api.sh` prints the load balancer hostname and requests `/health`. `{"status":"ok"}` means that instance loaded the secret and queried RDS. The RDS hostname is private. It is not a page you can open.
+
+```bash
+./deploy/check-api.sh
+```
+
+The pages are a separate bucket. See [Deploy the pages](deploy-s3.md).
+
+
+## Delete
+
+`deploy/delete-stack.sh` deletes the stack and waits. The database is the slow part, usually several minutes after the load balancer is already gone. Pass the pages bucket name to delete that bucket too. Omit it to leave the bucket.
+
+```bash
+./deploy/delete-stack.sh
+./deploy/delete-stack.sh BUCKET
+```
 
 
 ## If it does not come up

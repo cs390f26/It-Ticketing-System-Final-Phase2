@@ -28,8 +28,8 @@ Users can:
 | Doc | Contents |
 |-----|----------|
 | [Development setup](docs/development.md) | Virtual environment, install, run the app, run the tests |
-| [Deploy](docs/deploy.md) | Load balancer, EC2 instances, and one private RDS database |
-| [Deploy the pages](docs/deploy-s3.md) | S3 website bucket for the HTML, CSS, and JavaScript |
+| [Deploy](docs/deploy.md) | `deploy/create-stack.sh`, `deploy/check-api.sh`, and `deploy/delete-stack.sh` |
+| [Deploy the pages](docs/deploy-s3.md) | `deploy/publish-pages.sh` uploads `ui/` to an S3 website bucket |
 | [Design](docs/design.md) | Layers, data representations, and how data flows for each page |
 | [Flask API plan](docs/flask-api-plan.md) | Finished build plan. Current behavior is in Design |
 
