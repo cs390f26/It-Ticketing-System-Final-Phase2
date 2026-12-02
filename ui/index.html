@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Campus IT Help Desk</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="ads.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="index.html">
+          <span class="brand-kicker">Campus IT</span>
+          <span class="brand-name">Campus IT Help Desk</span>
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="submit.html">Submit Ticket</a>
+          <a href="queue.html">Ticket Queue</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="main">
+      <h1 class="page-title">IT Help Desk</h1>
+      <p class="lede">
+        Students and staff can send in issues. Campus IT uses the queue and ticket
+        pages to track work and update status.
+      </p>
+
+      <div class="home-grid">
+        <a class="card home-card" href="submit.html">
+          <h2>Submit Ticket</h2>
+          <p>Report hardware, software, network, account, or other problems.</p>
+          <span>Open form</span>
+        </a>
+        <a class="card home-card" href="queue.html">
+          <h2>Ticket Queue</h2>
+          <p>IT staff see every ticket, highest priority first.</p>
+          <span>View queue</span>
+        </a>
+        <a class="card home-card" href="queue.html?status=Open">
+          <h2>Open Tickets</h2>
+          <p>Jump straight to tickets nobody has picked up yet.</p>
+          <span>View open</span>
+        </a>
+      </div>
+
+      <div class="stats" id="stats" hidden>
+        <div class="card stat"><strong id="stat-open">0</strong><span>Open</span></div>
+        <div class="card stat"><strong id="stat-progress">0</strong><span>In progress</span></div>
+        <div class="card stat"><strong id="stat-urgent">0</strong><span>Urgent, not resolved</span></div>
+      </div>
+    </main>
+
+    <section class="ad-slot" id="ad-slot" aria-label="Advertisement">
+      <div class="ad-frame">
+        <img class="ad-image is-active" src="ads/support-plus-1.jpg" alt="Upgrade to Support+ ad 1" />
+        <img class="ad-image" src="ads/support-plus-2.jpg" alt="Upgrade to Support+ ad 2" />
+        <img class="ad-image" src="ads/support-plus-3.jpg" alt="Upgrade to Support+ ad 3" />
+        <img class="ad-image" src="ads/support-plus-4.jpg" alt="Upgrade to Support+ ad 4" />
+        <span class="ad-label">Ad</span>
+        <button class="ad-close" type="button" id="ad-close" aria-label="Close ad">&times;</button>
+      </div>
+      <div class="ad-dots">
+        <button type="button" class="ad-dot is-active" aria-label="Show ad 1"></button>
+        <button type="button" class="ad-dot" aria-label="Show ad 2"></button>
+        <button type="button" class="ad-dot" aria-label="Show ad 3"></button>
+        <button type="button" class="ad-dot" aria-label="Show ad 4"></button>
+      </div>
+    </section>
+    <script src="ads.js"></script>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        Campus IT Help Desk. By Ryan Demarest and Andrew Kelleman
+      </div>
+    </footer>
+
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+    <script>
+      (async function loadStats() {
+        const result = await api("/tickets");
+        if (!result.ok) return;
+        const tickets = result.data.tickets;
+        const count = (test) => tickets.filter(test).length;
+        document.getElementById("stat-open").textContent = count((t) => t.status === "Open");
+        document.getElementById("stat-progress").textContent = count((t) => t.status === "In progress");
+        document.getElementById("stat-urgent").textContent = count(
+          (t) => t.priority === "Urgent" && t.status !== "Resolved"
+        );
+        document.getElementById("stats").hidden = false;
+      })();
+    </script>
+  </body>
+</html>

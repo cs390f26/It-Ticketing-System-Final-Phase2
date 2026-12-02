@@ -29,6 +29,7 @@ Users can:
 |-----|----------|
 | [Development setup](docs/development.md) | Virtual environment, install, run the app, run the tests |
 | [Deploy](docs/deploy.md) | Load balancer, EC2 instances, and one private RDS database |
+| [Deploy the pages](docs/deploy-s3.md) | S3 website bucket for the HTML, CSS, and JavaScript |
 | [Design](docs/design.md) | Layers, data representations, and how data flows for each page |
 | [Flask API plan](docs/flask-api-plan.md) | Finished build plan. Current behavior is in Design |
 
@@ -42,4 +43,4 @@ pip install -e .
 python -m tickets.app
 ```
 
-PostgreSQL 15 has to be running first, with the `POSTGRES_*` settings in [Development setup](docs/development.md). Then open [http://127.0.0.1:5001](http://127.0.0.1:5001).
+PostgreSQL 15 has to be running first, with the `POSTGRES_*` settings in [Development setup](docs/development.md). In a second terminal, run `python -m http.server 8080 --directory ui` and open [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Port 5001 is the API.

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ticket Queue — Campus IT Help Desk</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="ads.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="index.html">
+          <span class="brand-kicker">Campus IT</span>
+          <span class="brand-name">Campus IT Help Desk</span>
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="submit.html">Submit Ticket</a>
+          <a href="queue.html" aria-current="page">Ticket Queue</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="main">
+      <p class="page-eyebrow">Ticket Queue</p>
+      <h1 class="page-title">All tickets</h1>
+      <p class="lede">
+        Every ticket, highest priority first, then newest. Open a ticket ID to see
+        details, change status, or add a note.
+      </p>
+
+      <form class="filters" id="filters">
+        <label>
+          Status
+          <select name="status">
+            <option value="">All statuses</option>
+            <option>Open</option>
+            <option>In progress</option>
+            <option>Resolved</option>
+          </select>
+        </label>
+        <label>
+          Priority
+          <select name="priority">
+            <option value="">All priorities</option>
+            <option>Urgent</option>
+            <option>High</option>
+            <option>Medium</option>
+            <option>Low</option>
+          </select>
+        </label>
+      </form>
+
+      <div id="message" role="alert" hidden></div>
+
+      <div class="card table-wrap">
+        <table class="ticket-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Title</th>
+              <th>Requester</th>
+              <th>Category</th>
+              <th>Priority</th>
+              <th>Status</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody id="ticket-rows"></tbody>
+        </table>
+        <p class="empty-state" id="empty-state">Loading tickets...</p>
+      </div>
+    </main>
+
+    <section class="ad-slot" id="ad-slot" aria-label="Advertisement">
+      <div class="ad-frame">
+        <img class="ad-image is-active" src="ads/support-plus-1.jpg" alt="Upgrade to Support+ ad 1" />
+        <img class="ad-image" src="ads/support-plus-2.jpg" alt="Upgrade to Support+ ad 2" />
+        <img class="ad-image" src="ads/support-plus-3.jpg" alt="Upgrade to Support+ ad 3" />
+        <img class="ad-image" src="ads/support-plus-4.jpg" alt="Upgrade to Support+ ad 4" />
+        <span class="ad-label">Ad</span>
+        <button class="ad-close" type="button" id="ad-close" aria-label="Close ad">&times;</button>
+      </div>
+      <div class="ad-dots">
+        <button type="button" class="ad-dot is-active" aria-label="Show ad 1"></button>
+        <button type="button" class="ad-dot" aria-label="Show ad 2"></button>
+        <button type="button" class="ad-dot" aria-label="Show ad 3"></button>
+        <button type="button" class="ad-dot" aria-label="Show ad 4"></button>
+      </div>
+    </section>
+    <script src="ads.js"></script>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        Campus IT Help Desk. By Ryan Demarest and Andrew Kelleman
+      </div>
+    </footer>
+
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+    <script>
+      const filters = document.getElementById("filters");
+      const rows = document.getElementById("ticket-rows");
+      const emptyState = document.getElementById("empty-state");
+      const message = document.getElementById("message");
+
+      function cell(label, content) {
+        const td = document.createElement("td");
+        td.dataset.label = label;
+        if (content instanceof Node) {
+          td.appendChild(content);
+        } else {
+          td.textContent = content;
+        }
+        return td;
+      }
+
+      function ticketRow(ticket) {
+        const link = document.createElement("a");
+        link.href = "ticket.html?id=" + encodeURIComponent(ticket.id);
+        link.textContent = ticket.id;
+
+        const tr = document.createElement("tr");
+        tr.append(
+          cell("ID", link),
+          cell("Title", ticket.title),
+          cell("Requester", ticket.requesterName),
+          cell("Category", ticket.category),
+          cell("Priority", priorityBadge(ticket.priority)),
+          cell("Status", statusBadge(ticket.status)),
+          cell("Created", formatDate(ticket.createdAt, false))
+        );
+        return tr;
+      }
+
+      async function loadQueue() {
+        const params = new URLSearchParams();
+        for (const select of filters.elements) {
+          if (select.value) params.set(select.name, select.value);
+        }
+        const query = params.toString();
+        history.replaceState(null, "", query ? "?" + query : location.pathname);
+
+        hideBanner(message);
+        const result = await api("/tickets" + (query ? "?" + query : ""));
+        if (!result.ok) {
+          rows.replaceChildren();
+          emptyState.hidden = true;
+          showBanner(message, errorMessage(result, "Could not load tickets."), "error");
+          return;
+        }
+
+        const tickets = result.data.tickets;
+        rows.replaceChildren(...tickets.map(ticketRow));
+        emptyState.textContent = query ? "No tickets match these filters." : "No tickets yet.";
+        emptyState.hidden = tickets.length > 0;
+      }
+
+      const initial = new URLSearchParams(location.search);
+      for (const select of filters.elements) {
+        select.value = initial.get(select.name) || "";
+      }
+      filters.addEventListener("change", loadQueue);
+      loadQueue();
+    </script>
+  </body>
+</html>

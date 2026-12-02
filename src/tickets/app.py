@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 
 from tickets.tickets import NotFoundError, TicketApp, UnavailableError, ValidationError
@@ -64,36 +64,19 @@ def _json_body():
     return body if isinstance(body, dict) else None
 
 
-def create_app(ticket_app: TicketApp, show_ads: bool = True) -> Flask:
-    """Build the Flask app and add routes."""
-    app = Flask(__name__)
+def create_app(ticket_app: TicketApp) -> Flask:
+    """Build the Flask app and add routes.
+
+    Pages live in ui/ and are served separately. This app is the JSON API.
+    """
+    app = Flask(__name__, static_folder=None)
     # Pages are a different origin. This API has no cookies and no login.
     # send_wildcard makes the header "*", rather than echoing the caller's Origin.
     CORS(app, origins="*", send_wildcard=True)
 
-    @app.context_processor
-    def page_settings():
-        return {"show_ads": show_ads}
-
     @app.errorhandler(500)
     def internal_error(_exc):
         return _error("INTERNAL_ERROR", "Something went wrong on the server", 500)
-
-    @app.get("/")
-    def index_page():
-        return render_template("index.html")
-
-    @app.get("/submit")
-    def submit_page():
-        return render_template("submit.html", active="submit")
-
-    @app.get("/queue")
-    def queue_page():
-        return render_template("queue.html", active="queue")
-
-    @app.get("/ticket")
-    def ticket_page():
-        return render_template("ticket.html", active="queue")
 
     @app.get("/health")
     def health():
@@ -185,11 +168,9 @@ def launch() -> Flask:
     Secrets Manager secret instead of POSTGRES_PASSWORD.
     TICKETS_DATA_FILE: sample data JSON used only when that database is empty
     (defaults to data/sample_data.json in this repo).
-    TICKETS_SHOW_ADS: set to 0 to hide the just-for-fun ad strip.
     """
     data_file = os.environ.get("TICKETS_DATA_FILE", str(DEFAULT_DATA_FILE))
-    show_ads = os.environ.get("TICKETS_SHOW_ADS", "1") != "0"
-    return create_app(TicketApp.from_file(data_file), show_ads=show_ads)
+    return create_app(TicketApp.from_file(data_file))
 
 
 if __name__ == "__main__":

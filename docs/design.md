@@ -2,7 +2,7 @@
 
 This document describes the design of the Flask server and how data moves through its layers. The web pages and the database are *delivery mechanisms* for the core application, and each one has its own layer:
 
-1. **Browser** (`templates/*.html`, `static/app.js`): HTML pages whose JavaScript calls the JSON API with `fetch()` and draws the results.
+1. **Browser** (`ui/*.html`, `ui/app.js`, `ui/config.js`): HTML pages whose JavaScript calls the JSON API with `fetch()` and draws the results. Locally a separate file server hosts `ui/`. In production an S3 website bucket does.
 2. **API** (`src/tickets/app.py`): handles HTTP. Parses requests, calls the application, turns results and errors into JSON responses.
 3. **Application** (`src/tickets/tickets.py`, class `TicketApp`): the ticket rules. Validation, default priority, the opening note, ticket ids, timestamps.
 4. **DB** (`src/db.py`): the only code that knows about PostgreSQL. Turns application requests into SQL and SQL rows into plain Python dicts.
@@ -12,7 +12,7 @@ Browser  --fetch /tickets-->  app.py  --list_tickets()-->  TicketApp  --list_tic
 Browser  <--JSON-----------  app.py  <--list of dicts---  TicketApp  <--list of dicts---  db.py  <--rows--
 ```
 
-Each layer only calls the one below it. The page routes (`/`, `/submit`, `/queue`, `/ticket`) return HTML with **no ticket data in it**; the page's JavaScript asks the API for the data after it loads. This is the same pattern as the voting app. The API allows any origin, so a page served from somewhere else can call it.
+Each layer only calls the one below it. The pages are finished files in `ui/`. Flask does not serve them, so `/`, `/submit`, `/queue`, and `/ticket` return 404. The page's JavaScript asks the API for the ticket data after the file loads. This is the same pattern as the voting app. The API allows any origin, so a page served from the bucket can call it.
 
 Because SQL lives only in `db.py`, ticket rules and routes do not open PostgreSQL themselves.
 
@@ -95,7 +95,7 @@ Which common status codes the API returns, and why the others are not used.
 
 | Code | Used? | Where |
 |---|---|---|
-| 200 OK | Yes | `GET /tickets`, `GET /tickets/<id>`, `PATCH /tickets/<id>`, `GET /health`, and every page route |
+| 200 OK | Yes | `GET /tickets`, `GET /tickets/<id>`, `PATCH /tickets/<id>`, and `GET /health` |
 | 201 Created | Yes | `POST /tickets` (returns the new id) and `POST /tickets/<id>/notes` (returns the new note) |
 | 204 No Content | No | Every successful call returns data the page needs (the new id, the updated ticket, or the new note), so there is nothing to send with an empty body |
 
@@ -106,7 +106,7 @@ Which common status codes the API returns, and why the others are not used.
 | 400 Bad Request | Yes | Missing or non-JSON body, a missing or invalid field (blank title, bad email, unknown status, note too long), or an invalid queue filter |
 | 401 Unauthorized | No | The app has no sign-in (a project requirement), so there are no credentials to be missing |
 | 403 Forbidden | No | Without sign-in there are no users or permissions to refuse |
-| 404 Not Found | Yes | A ticket id that does not exist (`TICKET_NOT_FOUND`). A URL that is not a route at all gets Flask's default 404 page |
+| 404 Not Found | Yes | A ticket id that does not exist (`TICKET_NOT_FOUND`). `/`, `/submit`, `/queue`, `/ticket`, and any other URL that is not an API route also get Flask's default 404 |
 
 **Server errors (5xx)**
 
@@ -118,16 +118,16 @@ Which common status codes the API returns, and why the others are not used.
 
 ## Walkthrough: loading the Ticket Queue
 
-What happens when a user opens `/queue?status=Open`:
+What happens when a user opens `queue.html?status=Open` from the page server or the S3 website:
 
-1. **Browser requests the page.** `GET /queue?status=Open` hits `queue_page()` in `app.py`, which renders `queue.html` (extending `base.html`). The HTML has the filter dropdowns and an empty table body (`<tbody id="ticket-rows">`) showing "Loading tickets...".
+1. **Browser loads the file.** `queue.html` is a finished page. Flask is not involved. The HTML has the filter dropdowns and an empty table body (`<tbody id="ticket-rows">`) showing "Loading tickets...".
 2. **JavaScript reads the filters.** The script at the bottom of `queue.html` copies `status=Open` from the address bar into the Status dropdown, then calls `loadQueue()`.
-3. **JavaScript calls the API.** `loadQueue()` builds the query string and calls `api("/tickets?status=Open")`, the shared `fetch()` helper in `static/app.js`.
+3. **JavaScript calls the API.** `loadQueue()` builds the query string and calls `api("/tickets?status=Open")`. `ui/config.js` sets `API_BASE`, and `ui/app.js` requests `API_BASE + "/tickets?status=Open"`. Locally that is port 5001. From the bucket it is the load balancer.
 4. **API layer.** `list_tickets()` in `app.py` reads `status` and `priority` from the query string (an empty value counts as "no filter") and calls `ticket_app.list_tickets(status="Open", priority=None)`.
 5. **Application layer.** `TicketApp.list_tickets()` checks that `Open` is one of `Open`, `In progress`, `Resolved`; a bad value raises `ValidationError`. It then opens a database connection and calls `db.list_tickets(conn, "Open", None)`.
 6. **DB layer.** `db.list_tickets()` runs one `SELECT` on the `tickets` table. `WHERE (%s::text IS NULL OR status = %s)` applies only the filters that were given. The `::text` cast gives PostgreSQL a type when the filter is omitted and the parameter is NULL. `ORDER BY CASE priority ... END, created_at DESC` sorts Urgent → High → Medium → Low, newest first within each priority. Each row becomes a dict. psycopg sends the query to the PostgreSQL server named by `POSTGRES_HOST`.
 7. **Back up through the layers.** The list of dicts returns to `app.py`, where `_summary_json()` renames fields to camelCase and drops the ones the queue does not show. Flask sends `200` with `{"tickets": [...]}`.
-8. **Browser draws the table.** `loadQueue()` turns each ticket into a table row: the ID becomes a link to `/ticket?id=HD-1042`, priority and status become colored badges (`priorityBadge`, `statusBadge`), and `createdAt` is formatted as a date. If the list is empty it shows "No tickets match these filters."
+8. **Browser draws the table.** `loadQueue()` turns each ticket into a table row: the ID becomes a link to `ticket.html?id=HD-1042`, priority and status become colored badges (`priorityBadge`, `statusBadge`), and `createdAt` is formatted as a date. If the list is empty it shows "No tickets match these filters."
 
 Changing a dropdown runs `loadQueue()` again (steps 3–8) and updates the address bar, so the page itself is never reloaded.
 
@@ -139,7 +139,7 @@ The other pages follow the same path through the layers:
 
 | Page | Browser call | Application method | What it does |
 |---|---|---|---|
-| Submit Ticket (`/submit`) | `POST /tickets` | `create_ticket()` | Trims and validates fields, defaults priority to Medium, picks the next `HD-` id, sets status Open and both timestamps, and saves the ticket with a System "Ticket opened by requester." note in one transaction. Returns `201 {"id": "HD-1047"}`. |
-| Ticket page (`/ticket?id=`) | `GET /tickets/<id>` | `get_ticket()` | Loads one ticket with its notes, oldest first. Unknown id → 404. |
+| Submit Ticket (`submit.html`) | `POST /tickets` | `create_ticket()` | Trims and validates fields, defaults priority to Medium, picks the next `HD-` id, sets status Open and both timestamps, and saves the ticket with a System "Ticket opened by requester." note in one transaction. Returns `201 {"id": "HD-1047"}`. |
+| Ticket page (`ticket.html?id=`) | `GET /tickets/<id>` | `get_ticket()` | Loads one ticket with its notes, oldest first. Unknown id → 404. |
 | Ticket page: Save changes | `PATCH /tickets/<id>` | `update_status()` | Validates the status and saves it with a new `updated_at`, even if the status did not change. Returns the full ticket. |
 | Ticket page: Add Note | `POST /tickets/<id>/notes` | `add_note()` | Validates the note body and saves it with author `IT staff`. Does not change `updated_at`. Returns `201` with the note. |

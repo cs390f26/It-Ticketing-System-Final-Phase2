@@ -70,27 +70,35 @@ python scripts/init_db.py --reset
 
 `--reset` drops the `notes` and `tickets` tables and builds them again from the sample data.
 
-## Run the server
+## Run the API and the pages
+
+The Flask process is the JSON API. The pages are files in `ui/`. Start the API:
 
 ```bash
 python -m tickets.app
 ```
 
-Open http://127.0.0.1:5001. The dev server uses 5001 because macOS AirPlay Receiver already listens on 5000 and answers with "403 Access denied". Set `PORT` to use a different port, for example `PORT=5002 python -m tickets.app`.
+It listens on port 5001 because macOS AirPlay Receiver already listens on 5000 and answers with "403 Access denied". Set `PORT` to use a different port, for example `PORT=5002 python -m tickets.app`. `ui/config.js` calls `http://127.0.0.1:5001`, so a different port also needs a matching change there.
+
+In a second terminal, from the repo root, serve the pages:
+
+```bash
+python -m http.server 8080 --directory ui
+```
+
+Open http://127.0.0.1:8080/. A request to http://127.0.0.1:5001/ is 404. Ticket calls from the pages go to `/tickets` on port 5001.
 
 On your own machine, tickets are stored in a local PostgreSQL server. `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DATABASE` set that server (defaults `127.0.0.1`, `5432`, user `tickets`, database `tickets`). Set `POSTGRES_PASSWORD` in `.env`. There is no default password. On startup the app creates the tables if needed and, when the database is empty, seeds it from `TICKETS_DATA_FILE` (default `data/sample_data.json`). A restart keeps saved tickets. `/health` checks that the database can be queried.
 
-In production, `POSTGRES_HOST` is the private RDS endpoint and `POSTGRES_SECRET_ID` selects the Secrets Manager secret. Leave `POSTGRES_SECRET_ID` unset on your own machine. See [Deploy](deploy.md).
+In production, `POSTGRES_HOST` is the private RDS endpoint and `POSTGRES_SECRET_ID` selects the Secrets Manager secret. Leave `POSTGRES_SECRET_ID` unset on your own machine. See [Deploy](deploy.md). The pages are uploaded separately. See [Deploy the pages](deploy-s3.md).
 
-Set `TICKETS_SHOW_ADS=0` to hide the just-for-fun ad slot.
-
-To serve it with one gunicorn worker, the same process model as the web instance:
+To serve the API with one gunicorn worker, the same process model as the web instance:
 
 ```bash
 gunicorn --workers 1 --bind 0.0.0.0:8000 "tickets.app:launch()"
 ```
 
-`gunicorn` is the production web server. `--workers 1` runs a single process, `--bind 0.0.0.0:8000` listens on port 8000 on every network address, and `"tickets.app:launch()"` tells it to call `launch()` in `src/tickets/app.py` to build the Flask app. Open http://127.0.0.1:8000.
+`gunicorn` is the production web server. `--workers 1` runs a single process, `--bind 0.0.0.0:8000` listens on port 8000 on every network address, and `"tickets.app:launch()"` tells it to call `launch()` in `src/tickets/app.py` to build the Flask app. This serves the API, not the pages.
 
 ## Run the tests
 
@@ -110,10 +118,9 @@ pytest --cov=tickets --cov=db --cov-report=term-missing --cov-fail-under=90
 
 ## Layout
 
-- `src/tickets/app.py`: Flask routes. Page routes (`/`, `/submit`, `/queue`, `/ticket?id=`) render templates; API routes (`/tickets`, `/tickets/<id>`, `/tickets/<id>/notes`, `/health`) return JSON matching `it-ticket-system-specs/openapi.yaml`.
+- `src/tickets/app.py`: Flask JSON API. `/tickets`, `/tickets/<id>`, `/tickets/<id>/notes`, and `/health` match `it-ticket-system-specs/openapi.yaml`. Page paths are not routes.
 - `src/tickets/tickets.py`: `TicketApp`, all ticket rules and validation.
-- `src/tickets/templates/`: Jinja pages. Each extends `base.html`.
-- `src/tickets/static/`: `styles.css` and `app.js` (shared fetch and formatting helpers).
+- `ui/`: the pages, `styles.css`, `ads.css`, `app.js`, `config.js`, and the ad images. `config.js` sets the API address.
 - `src/db.py`: PostgreSQL schema, connection, and queries.
 - `scripts/create_tickets_role.sh`: creates or updates the local `tickets` PostgreSQL role from `.env`.
 - `scripts/init_db.py`: creates the tables and loads the sample data (`--reset` starts over).

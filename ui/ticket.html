@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ticket — Campus IT Help Desk</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="ads.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="index.html">
+          <span class="brand-kicker">Campus IT</span>
+          <span class="brand-name">Campus IT Help Desk</span>
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="submit.html">Submit Ticket</a>
+          <a href="queue.html" aria-current="page">Ticket Queue</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="main">
+      <p class="page-eyebrow" id="topbar-title" hidden>Update Ticket</p>
+
+      <div id="message" role="alert" hidden></div>
+      <p id="back-link" hidden><a href="queue.html">Back to queue</a></p>
+
+      <p class="empty-state" id="loading">Loading ticket...</p>
+
+      <article id="ticket" hidden>
+        <h1 class="page-title" id="ticket-title"></h1>
+        <p class="lede">
+          Change the status and save, or add an internal note for the IT team.
+          Priority is set when the ticket is submitted and cannot be changed.
+        </p>
+
+        <ul class="meta-list">
+          <li><span>Requester</span><span id="ticket-requester"></span></li>
+          <li><span>Category</span><span id="ticket-category"></span></li>
+          <li><span>Priority</span><span id="ticket-priority"></span></li>
+          <li>
+            <label>
+              Status
+              <select name="status" form="status-form" id="status-select">
+                <option>Open</option>
+                <option>In progress</option>
+                <option>Resolved</option>
+              </select>
+            </label>
+          </li>
+          <li><span>Created</span><span id="ticket-created"></span></li>
+          <li><span>Last updated</span><span id="ticket-updated"></span></li>
+        </ul>
+
+        <h2>Description</h2>
+        <p class="description" id="ticket-description"></p>
+
+        <form id="status-form" class="status-form">
+          <div id="status-message" role="status" hidden></div>
+          <div class="actions">
+            <button class="btn btn-primary" type="submit" id="save-button">Save changes</button>
+            <a class="btn btn-secondary" href="queue.html">Cancel changes</a>
+          </div>
+        </form>
+
+        <div class="card">
+          <h2>Add a note</h2>
+          <form id="note-form">
+            <div id="note-message" role="status" hidden></div>
+            <div class="form-grid">
+              <label class="full">
+                Internal note (IT staff)
+                <textarea name="note" id="note-input" maxlength="1000"
+                          placeholder="Steps taken, findings, or next steps for the IT team"></textarea>
+              </label>
+            </div>
+            <div class="actions">
+              <button class="btn btn-primary" type="submit" id="note-button">Add Note</button>
+            </div>
+          </form>
+        </div>
+
+        <h2>Notes</h2>
+        <div class="notes" id="notes"></div>
+      </article>
+    </main>
+
+    <section class="ad-slot" id="ad-slot" aria-label="Advertisement">
+      <div class="ad-frame">
+        <img class="ad-image is-active" src="ads/support-plus-1.jpg" alt="Upgrade to Support+ ad 1" />
+        <img class="ad-image" src="ads/support-plus-2.jpg" alt="Upgrade to Support+ ad 2" />
+        <img class="ad-image" src="ads/support-plus-3.jpg" alt="Upgrade to Support+ ad 3" />
+        <img class="ad-image" src="ads/support-plus-4.jpg" alt="Upgrade to Support+ ad 4" />
+        <span class="ad-label">Ad</span>
+        <button class="ad-close" type="button" id="ad-close" aria-label="Close ad">&times;</button>
+      </div>
+      <div class="ad-dots">
+        <button type="button" class="ad-dot is-active" aria-label="Show ad 1"></button>
+        <button type="button" class="ad-dot" aria-label="Show ad 2"></button>
+        <button type="button" class="ad-dot" aria-label="Show ad 3"></button>
+        <button type="button" class="ad-dot" aria-label="Show ad 4"></button>
+      </div>
+    </section>
+    <script src="ads.js"></script>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        Campus IT Help Desk. By Ryan Demarest and Andrew Kelleman
+      </div>
+    </footer>
+
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+    <script>
+      const ticketId = new URLSearchParams(location.search).get("id");
+      const message = document.getElementById("message");
+      const loading = document.getElementById("loading");
+      const article = document.getElementById("ticket");
+      const statusForm = document.getElementById("status-form");
+      const statusSelect = document.getElementById("status-select");
+      const statusMessage = document.getElementById("status-message");
+      const saveButton = document.getElementById("save-button");
+      const noteForm = document.getElementById("note-form");
+      const noteInput = document.getElementById("note-input");
+      const noteMessage = document.getElementById("note-message");
+      const noteButton = document.getElementById("note-button");
+      let current = null;
+
+      function text(id, value) {
+        document.getElementById(id).textContent = value;
+      }
+
+      function noteElement(note) {
+        const div = document.createElement("div");
+        div.className = note.author === "System" ? "note note-system" : "note";
+        const time = document.createElement("time");
+        time.dateTime = note.createdAt;
+        time.textContent = formatDate(note.createdAt) + " · " + note.author;
+        div.append(time, document.createTextNode(note.body));
+        return div;
+      }
+
+      function render(ticket) {
+        current = ticket;
+        document.title = ticket.id + " — Campus IT Help Desk";
+        text("ticket-title", ticket.id + ": " + ticket.title);
+        text("ticket-requester", ticket.requesterName + " · " + ticket.requesterEmail);
+        text("ticket-category", ticket.category);
+        document.getElementById("ticket-priority").replaceChildren(priorityBadge(ticket.priority));
+        text("ticket-created", formatDate(ticket.createdAt));
+        text("ticket-updated", formatDate(ticket.updatedAt));
+        text("ticket-description", ticket.description);
+        for (const option of statusSelect.options) {
+          option.defaultSelected = option.value === ticket.status;
+        }
+        statusSelect.value = ticket.status;
+        document.getElementById("notes").replaceChildren(...ticket.notes.map(noteElement));
+        loading.hidden = true;
+        article.hidden = false;
+        document.getElementById("topbar-title").hidden = false;
+      }
+
+      async function loadTicket() {
+        if (!ticketId) {
+          loading.hidden = true;
+          showBanner(message, "No ticket id given. Open a ticket from the queue.", "error");
+          document.getElementById("back-link").hidden = false;
+          return false;
+        }
+        const result = await api("/tickets/" + encodeURIComponent(ticketId));
+        if (!result.ok) {
+          loading.hidden = true;
+          article.hidden = true;
+          showBanner(message, errorMessage(result, "Could not load the ticket."), "error");
+          document.getElementById("back-link").hidden = false;
+          return false;
+        }
+        render(result.data);
+        return true;
+      }
+
+      statusForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        hideBanner(message);
+        hideBanner(statusMessage);
+
+        const unchanged = statusSelect.value === current.status;
+        setBusy(saveButton, true, "Saving...");
+        const result = await api("/tickets/" + encodeURIComponent(current.id), {
+          method: "PATCH",
+          body: { status: statusSelect.value },
+        });
+        setBusy(saveButton, false);
+        if (!result.ok) {
+          showBanner(statusMessage, errorMessage(result, "Could not save the status."), "error");
+          return;
+        }
+        render(result.data);
+        if (unchanged) {
+          showBanner(statusMessage, "Status unchanged. Last updated refreshed.", "error");
+        } else {
+          showBanner(statusMessage, "Status saved.", "success");
+        }
+      });
+
+      noteForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        hideBanner(message);
+        hideBanner(noteMessage);
+
+        setBusy(noteButton, true, "Adding...");
+        const result = await api("/tickets/" + encodeURIComponent(current.id) + "/notes", {
+          method: "POST",
+          body: { body: noteInput.value },
+        });
+        setBusy(noteButton, false);
+        if (!result.ok) {
+          showBanner(noteMessage, errorMessage(result, "Could not add the note."), "error");
+          return;
+        }
+        noteInput.value = "";
+        await loadTicket();
+        showBanner(noteMessage, "Note added.", "success");
+      });
+
+      loadTicket().then((loaded) => {
+        if (loaded && new URLSearchParams(location.search).has("created")) {
+          showBanner(message, "Ticket submitted. IT will review it soon.", "success");
+        }
+      });
+    </script>
+  </body>
+</html>

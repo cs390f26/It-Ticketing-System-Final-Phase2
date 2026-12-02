@@ -1,6 +1,6 @@
 # Deploy
 
-gunicorn runs on EC2 instances behind an Application Load Balancer. PostgreSQL 15 runs on one private RDS instance. The Flask process loads the database password from Secrets Manager. Local development still uses PostgreSQL on `127.0.0.1` and does not use Secrets Manager. See [Development setup](development.md).
+gunicorn runs on EC2 instances behind an Application Load Balancer. PostgreSQL 15 runs on one private RDS instance. The Flask process loads the database password from Secrets Manager. The pages are files in an S3 website bucket, described in [Deploy the pages](deploy-s3.md). Local development still uses PostgreSQL on `127.0.0.1` and does not use Secrets Manager. See [Development setup](development.md).
 
 `deploy/cloudformation.yaml` creates the load balancer, the Auto Scaling group, the database, and the secret. `deploy/userdata.sh` installs the app on each instance. It does not install a PostgreSQL server.
 

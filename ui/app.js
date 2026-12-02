@@ -1,5 +1,5 @@
-// Shared helpers for the help desk pages. Every page talks to the JSON API
-// with relative URLs, so the pages work wherever the Flask app is served.
+// Shared helpers for the help desk pages. config.js sets API_BASE to the
+// ticket server: the local Flask app, or the load balancer after upload.
 
 const STATUS_CLASSES = {
   Open: "status-open",
@@ -40,7 +40,7 @@ async function api(url, options = {}) {
     init.body = JSON.stringify(init.body);
   }
   try {
-    const response = await fetch(url, init);
+    const response = await fetch(API_BASE + url, init);
     const data = await response.json().catch(() => ({}));
     return { ok: response.ok, status: response.status, data };
   } catch {
