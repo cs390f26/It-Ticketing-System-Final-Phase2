@@ -299,6 +299,24 @@ def list_tickets(
     return [_row_dict(row, TICKET_FIELDS) for row in rows]
 
 
+def lock_tickets(conn: psycopg.Connection) -> None:
+    """Block other ticket inserts until this transaction commits.
+
+    Two API instances can each read the current ids and compute the same next
+    HD- number. EXCLUSIVE conflicts with another EXCLUSIVE lock and with
+    INSERT, so the second instance waits, then reads the id the first one
+    stored. A plain SELECT, such as the queue, does not take this lock and
+    still runs. The caller must insert on this same connection. This function
+    does not commit.
+    """
+    try:
+        with conn.cursor() as cur:
+            cur.execute("LOCK TABLE tickets IN EXCLUSIVE MODE")
+    except psycopg.Error as exc:
+        conn.rollback()
+        raise UnavailableError("Service unavailable") from exc
+
+
 def list_ticket_ids(conn: psycopg.Connection) -> list[str]:
     """Every ticket id, used to choose the next HD- number."""
     rows = _read(conn, "SELECT ticket_id FROM tickets")

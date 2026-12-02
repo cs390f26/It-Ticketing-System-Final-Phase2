@@ -149,6 +149,10 @@ class TicketApp:
         description = _clean_text(data, "description", "Description", 1, 2000)
 
         with self._lock, self._connection() as conn:
+            # self._lock only covers threads in this process. The table lock
+            # covers another instance. It is held until insert_ticket_with_note
+            # commits, so the second instance reads this new id.
+            db.lock_tickets(conn)
             ticket_id = _next_ticket_id(db.list_ticket_ids(conn))
             created_at = _now()
             db.insert_ticket_with_note(
