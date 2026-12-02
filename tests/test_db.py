@@ -1,7 +1,11 @@
+import threading
+import time
+
 import pytest
 
 import db
 from db import UnavailableError
+from tickets.tickets import _next_ticket_id
 
 
 def test_existing_postgres_password_is_not_replaced(monkeypatch):
@@ -39,6 +43,65 @@ def test_failed_opening_note_does_not_leave_a_ticket(postgres_config):
         assert db.list_tickets(conn, None, None) == []
     finally:
         conn.close()
+
+
+def test_two_connections_get_different_ticket_ids(postgres_config):
+    """A second insert waits and takes the next HD- number."""
+    setup = db.connect(postgres_config)
+    try:
+        db.init_db(setup)
+    finally:
+        setup.close()
+
+    ids = []
+    errors = []
+    barrier = threading.Barrier(2)
+
+    def create_one():
+        conn = db.connect(postgres_config)
+        try:
+            barrier.wait(timeout=5)
+            db.lock_tickets(conn)
+            ticket_id = _next_ticket_id(db.list_ticket_ids(conn))
+            # Hold the lock so the other connection cannot read the same ids.
+            time.sleep(0.3)
+            created_at = "2026-09-01T10:00:00.000Z"
+            db.insert_ticket_with_note(
+                conn,
+                {
+                    "ticket_id": ticket_id,
+                    "title": "Race ticket",
+                    "description": "Created while another connection also inserts.",
+                    "requester_name": "Ada",
+                    "requester_email": "ada@college.edu",
+                    "category": "Other",
+                    "priority": "Low",
+                    "status": "Open",
+                    "created_at": created_at,
+                    "updated_at": created_at,
+                },
+                {
+                    "ticket_id": ticket_id,
+                    "author": "System",
+                    "body": "Ticket opened by requester.",
+                    "created_at": created_at,
+                },
+            )
+            ids.append(ticket_id)
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            conn.close()
+
+    threads = [threading.Thread(target=create_one), threading.Thread(target=create_one)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert not any(thread.is_alive() for thread in threads)
+
+    assert errors == []
+    assert sorted(ids) == ["HD-1001", "HD-1002"]
 
 
 def test_reset_drops_existing_tickets(postgres_config):
