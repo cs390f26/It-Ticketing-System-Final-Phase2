@@ -8,8 +8,13 @@ from tickets.tickets import TicketApp
 
 
 @pytest.fixture
-def postgres_config():
-    """A private database for one test, dropped when the test ends."""
+def postgres_config(monkeypatch):
+    """A private database for one test, dropped when the test ends.
+
+    Local tests use POSTGRES_PASSWORD. A POSTGRES_SECRET_ID in the environment
+    or .env would make config_from_env call Secrets Manager.
+    """
+    monkeypatch.delenv("POSTGRES_SECRET_ID", raising=False)
     config = db.config_from_env(database=f"tickets_test_{uuid.uuid4().hex}")
     yield config
     db.drop_database(config)

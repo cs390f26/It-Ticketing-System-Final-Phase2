@@ -1,15 +1,15 @@
 [Unit]
 Description=IT ticket system (gunicorn)
-After=network-online.target postgresql.service
-Wants=network-online.target postgresql.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
 User=ec2-user
 Group=ec2-user
 WorkingDirectory=/home/ec2-user/it-ticket-system-monolith
-# POSTGRES_* settings, including the password, are in this file.
-# userdata.sh creates it on boot with mode 600. It is not in git.
+# POSTGRES_HOST, POSTGRES_SECRET_ID, and AWS_REGION are in this file.
+# userdata.sh creates it on boot with mode 600. The password is not in it.
 EnvironmentFile=/home/ec2-user/it-ticket-system-monolith/.env
 # userdata.sh sets net.ipv4.ip_unprivileged_port_start=80 so this
 # user can bind port 80. The unit does not run as root.

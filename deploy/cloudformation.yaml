@@ -4,8 +4,10 @@ Description: >-
   security groups for the IT ticket API. The load balancer accepts HTTP from
   the internet and forwards it to the target group. The group runs 1 to 3
   API instances. Instances accept HTTP only from the load balancer, plus SSH.
-  The target group checks GET /health on port 80. Boot still requires
-  POSTGRES_PASSWORD, which this template does not contain.
+  The target group checks GET /health on port 80. PostgreSQL runs on one
+  private RDS instance. Secrets Manager generates its password during the
+  deploy. This template does not contain the password. Instance user data
+  receives the database endpoint and the secret id.
 
 Parameters:
   VpcId:
@@ -99,9 +101,8 @@ Resources:
 
   # Recipe for each API instance. The Auto Scaling group below is what
   # starts instances from this recipe. On boot the instance downloads
-  # userdata.sh from GitHub main and runs it. That script exits unless
-  # POSTGRES_PASSWORD is already set. This template does not contain the
-  # password.
+  # userdata.sh from GitHub main and runs it. The endpoint and secret id
+  # are exported first. The password is not exported.
   LaunchTemplate:
     Type: AWS::EC2::LaunchTemplate
     Properties:
@@ -115,12 +116,18 @@ Resources:
         SecurityGroupIds:
           - !GetAtt InstanceSecurityGroup.GroupId
         UserData:
-          Fn::Base64: |
-            #!/bin/bash
-            set -euo pipefail
-            curl -fsSL "https://raw.githubusercontent.com/cs390f26/It-Ticketing-System-Final-Phase2/main/deploy/userdata.sh" \
-              -o /tmp/it-ticket-userdata.sh
-            bash /tmp/it-ticket-userdata.sh
+          Fn::Base64: !Sub
+            - |
+              #!/bin/bash
+              set -euo pipefail
+              export POSTGRES_HOST="${DatabaseEndpoint}"
+              export POSTGRES_SECRET_ID="${DatabaseSecret}"
+              export AWS_REGION="${AWS::Region}"
+              curl -fsSL "https://raw.githubusercontent.com/cs390f26/It-Ticketing-System-Final-Phase2/main/deploy/userdata.sh" \
+                -o /tmp/it-ticket-userdata.sh
+              bash /tmp/it-ticket-userdata.sh
+            - DatabaseEndpoint: !GetAtt Database.Endpoint.Address
+              DatabaseSecret: !Ref DbSecret
 
   # Starts one instance and may grow to three. Instances register with the
   # target group. ELB health checks use GET /health. The grace period gives
@@ -157,6 +164,68 @@ Resources:
           PredefinedMetricType: ASGAverageCPUUtilization
         TargetValue: 50
 
+  # Generated during the deploy. The database password is the password field.
+  # The template never contains the characters of the password.
+  DbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: it-ticket-db
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"tickets"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludeCharacters: '@/"'' '
+
+  # Both lab subnets. RDS requires two availability zones in the group even
+  # when the instance itself is single-AZ.
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Subnets for the IT ticket database.
+      SubnetIds:
+        - !Ref SubnetIdA
+        - !Ref SubnetIdB
+
+  # API instances are the only source allowed to open PostgreSQL.
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: it-ticket-database-sg
+      GroupDescription: PostgreSQL from the IT ticket instances.
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !GetAtt InstanceSecurityGroup.GroupId
+          Description: PostgreSQL from the API instances
+
+  # Private PostgreSQL 15. The master password is read from DbSecret while
+  # the stack is created. IAM database authentication is off.
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    DependsOn: DbSecret
+    Properties:
+      DBInstanceIdentifier: it-ticket-database
+      Engine: postgres
+      EngineVersion: "15.20"
+      DBInstanceClass: db.t3.micro
+      AllocatedStorage: 20
+      StorageType: gp2
+      MasterUsername: tickets
+      DBName: tickets
+      MasterUserPassword: "{{resolve:secretsmanager:it-ticket-db:SecretString:password}}"
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups:
+        - !GetAtt DbSecurityGroup.GroupId
+      PubliclyAccessible: false
+      MultiAZ: false
+      BackupRetentionPeriod: 0
+      DeletionProtection: false
+      EnableIAMDatabaseAuthentication: false
+
 Outputs:
   BalancerSecurityGroupId:
     Description: Security group for the load balancer.
@@ -176,3 +245,9 @@ Outputs:
   AutoScalingGroupName:
     Description: Auto Scaling group that runs 1 to 3 API instances.
     Value: !Ref AutoScalingGroup
+  DatabaseEndpoint:
+    Description: Private endpoint of the RDS PostgreSQL instance.
+    Value: !GetAtt Database.Endpoint.Address
+  DatabaseSecretId:
+    Description: Secrets Manager id whose password field is the database password.
+    Value: !Ref DbSecret
