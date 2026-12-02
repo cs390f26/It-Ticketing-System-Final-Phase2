@@ -188,12 +188,18 @@ def reset_db(conn: psycopg.Connection) -> None:
 
 
 def seed_if_empty(conn: psycopg.Connection, data: dict) -> None:
-    """Insert sample tickets and notes when the tickets table has no rows."""
+    """Insert sample tickets and notes when the tickets table has no rows.
+
+    The table lock makes a second instance wait. After the first seed
+    commits, that instance sees the rows and inserts nothing.
+    """
     try:
+        lock_tickets(conn)
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) AS ticket_count FROM tickets")
             count = cur.fetchone()["ticket_count"]
             if count:
+                conn.commit()
                 return
             for ticket in data.get("tickets") or []:
                 updated_at = ticket.get("updated_at", ticket["created_at"])

@@ -104,6 +104,82 @@ def test_two_connections_get_different_ticket_ids(postgres_config):
     assert sorted(ids) == ["HD-1001", "HD-1002"]
 
 
+def test_two_seeds_insert_sample_rows_once(postgres_config, monkeypatch):
+    """A second boot waits, sees the sample rows, and does not insert them again."""
+    setup = db.connect(postgres_config)
+    try:
+        db.init_db(setup)
+    finally:
+        setup.close()
+
+    real_lock = db.lock_tickets
+    state = {"paused": False}
+    gate = threading.Lock()
+
+    def lock_then_pause_first(conn):
+        real_lock(conn)
+        with gate:
+            pause = not state["paused"]
+            state["paused"] = True
+        if pause:
+            time.sleep(0.4)
+
+    monkeypatch.setattr(db, "lock_tickets", lock_then_pause_first)
+    sample = {
+        "tickets": [
+            {
+                "ticket_id": "HD-1042",
+                "title": "Cannot connect to campus Wi-Fi",
+                "description": "Seed race check.",
+                "requester_name": "Maya Chen",
+                "requester_email": "maya.chen@college.edu",
+                "category": "Network",
+                "priority": "High",
+                "status": "Open",
+                "created_at": "2026-09-11T09:14:00.000Z",
+                "updated_at": "2026-09-11T09:14:00.000Z",
+            }
+        ],
+        "notes": [
+            {
+                "note_id": 1,
+                "ticket_id": "HD-1042",
+                "author": "System",
+                "body": "Ticket opened by requester.",
+                "created_at": "2026-09-11T09:14:00.000Z",
+            }
+        ],
+    }
+    errors = []
+    barrier = threading.Barrier(2)
+
+    def seed_one():
+        conn = db.connect(postgres_config)
+        try:
+            barrier.wait(timeout=5)
+            db.seed_if_empty(conn, sample)
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            conn.close()
+
+    threads = [threading.Thread(target=seed_one), threading.Thread(target=seed_one)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+
+    check = db.connect(postgres_config)
+    try:
+        tickets = db.list_tickets(check, None, None)
+        assert [ticket["ticket_id"] for ticket in tickets] == ["HD-1042"]
+        assert len(db.get_ticket(check, "HD-1042")["notes"]) == 1
+    finally:
+        check.close()
+
+
 def test_reset_drops_existing_tickets(postgres_config):
     conn = db.connect(postgres_config)
     try:
