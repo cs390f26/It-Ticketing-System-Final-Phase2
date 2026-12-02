@@ -14,7 +14,7 @@ Institution: Moravian University
 
 This is the monolithic implementation of the IT ticket system. See the [specs repository](https://github.com/cs390f26/it-ticket-system-specs) for the use cases, API, database schema, sample data, and UI mockups.
 
-The application is one Flask codebase. In production gunicorn and PostgreSQL run on one EC2 instance. The app connects to PostgreSQL at `127.0.0.1`.
+The application is one Flask codebase. In production gunicorn runs on EC2 instances behind a load balancer, and PostgreSQL runs on one private RDS instance. The app loads the database password from Secrets Manager. Locally it connects to PostgreSQL at `127.0.0.1`.
 
 Users can:
 
@@ -28,7 +28,7 @@ Users can:
 | Doc | Contents |
 |-----|----------|
 | [Development setup](docs/development.md) | Virtual environment, install, run the app, run the tests |
-| [Deploy on EC2](docs/deploy.md) | One EC2 instance running gunicorn and PostgreSQL |
+| [Deploy](docs/deploy.md) | Load balancer, EC2 instances, and one private RDS database |
 | [Design](docs/design.md) | Layers, data representations, and how data flows for each page |
 | [Flask API plan](docs/flask-api-plan.md) | Finished build plan. Current behavior is in Design |
 

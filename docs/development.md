@@ -58,7 +58,7 @@ python scripts/init_db.py
 
 This creates the `tickets` database if needed, creates the `tickets` and `notes` tables, and loads the sample tickets from `data/sample_data.json`. Running it again is safe: it never removes tickets that are already saved.
 
-The app also does this on startup, so this step is optional locally. On EC2, the instance runs it against PostgreSQL on `127.0.0.1` during setup.
+The app also does this on startup, so this step is optional locally. In production, `launch()` creates the tables on RDS when gunicorn starts. The instance does not install PostgreSQL.
 
 ### Reset the data
 
@@ -80,7 +80,7 @@ Open http://127.0.0.1:5001. The dev server uses 5001 because macOS AirPlay Recei
 
 On your own machine, tickets are stored in a local PostgreSQL server. `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DATABASE` set that server (defaults `127.0.0.1`, `5432`, user `tickets`, database `tickets`). Set `POSTGRES_PASSWORD` in `.env`. There is no default password. On startup the app creates the tables if needed and, when the database is empty, seeds it from `TICKETS_DATA_FILE` (default `data/sample_data.json`). A restart keeps saved tickets. `/health` checks that the database can be queried.
 
-In production, `POSTGRES_HOST` is `127.0.0.1` on the same EC2 instance as gunicorn. See [Deploy on EC2](deploy.md).
+In production, `POSTGRES_HOST` is the private RDS endpoint and `POSTGRES_SECRET_ID` selects the Secrets Manager secret. Leave `POSTGRES_SECRET_ID` unset on your own machine. See [Deploy](deploy.md).
 
 Set `TICKETS_SHOW_ADS=0` to hide the just-for-fun ad slot.
 

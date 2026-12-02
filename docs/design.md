@@ -8,7 +8,7 @@ This document describes the design of the Flask server and how data moves throug
 4. **DB** (`src/db.py`): the only code that knows about PostgreSQL. Turns application requests into SQL and SQL rows into plain Python dicts.
 
 ```
-Browser  --fetch /tickets-->  app.py  --list_tickets()-->  TicketApp  --list_tickets()-->  db.py  --SQL-->  PostgreSQL (this EC2, 127.0.0.1)
+Browser  --fetch /tickets-->  app.py  --list_tickets()-->  TicketApp  --list_tickets()-->  db.py  --SQL-->  PostgreSQL (RDS in production, 127.0.0.1 locally)
 Browser  <--JSON-----------  app.py  <--list of dicts---  TicketApp  <--list of dicts---  db.py  <--rows--
 ```
 
@@ -22,7 +22,7 @@ The data for this application is a collection of tickets, each with a list of no
 
 ### Database
 
-Two tables in PostgreSQL 15 (full schema in `it-ticket-system-specs/db.md` and the `CREATE TABLE` statements in `src/db.py`). In production that database runs on the same EC2 instance as gunicorn and listens on `127.0.0.1`. Locally it is PostgreSQL on this machine.
+Two tables in PostgreSQL 15 (full schema in `it-ticket-system-specs/db.md` and the `CREATE TABLE` statements in `src/db.py`). In production that database is one private RDS instance. The API security group is the only source allowed to connect on port 5432, and the Flask process loads the password from Secrets Manager. Locally it is PostgreSQL on this machine at `127.0.0.1`, using `POSTGRES_PASSWORD` from `.env`.
 
 - **`tickets`**: `ticket_id` (primary key, e.g. `HD-1042`), `title`, `description`, `requester_name`, `requester_email`, `category`, `priority`, `status`, `created_at`, `updated_at`
 - **`notes`**: `note_id` (primary key), `ticket_id` (references `tickets`), `author` (`System` or `IT staff`), `body`, `created_at`
@@ -113,7 +113,7 @@ Which common status codes the API returns, and why the others are not used.
 | Code | Used? | Where |
 |---|---|---|
 | 500 Internal Server Error | Yes | Any unexpected exception, i.e. a bug. Returned as JSON (`INTERNAL_ERROR`) so the page can show the message. When running with `debug=True` locally, Flask shows its debugger page instead |
-| 502 Bad Gateway | No | Only happens when a proxy (for example nginx or a load balancer) sits in front of gunicorn and gunicorn does not answer. On the web instance, gunicorn serves requests directly |
+| 502 Bad Gateway | Yes | The load balancer forwarded the request, and gunicorn on the instance did not answer |
 | 503 Service Unavailable | Yes | The database cannot be opened or a query fails (`SERVICE_UNAVAILABLE`). `/health` returns `{"status": "unavailable"}` with 503 |
 
 ## Walkthrough: loading the Ticket Queue

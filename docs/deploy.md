@@ -1,77 +1,65 @@
-# Deploy on EC2
+# Deploy
 
-The Flask app and PostgreSQL 15 run on **one EC2 instance**. gunicorn serves HTTP. PostgreSQL listens on `127.0.0.1` only. Port 5432 is not opened in the security group.
+gunicorn runs on EC2 instances behind an Application Load Balancer. PostgreSQL 15 runs on one private RDS instance. The Flask process loads the database password from Secrets Manager. Local development still uses PostgreSQL on `127.0.0.1` and does not use Secrets Manager. See [Development setup](development.md).
 
-`deploy/userdata.sh` installs PostgreSQL, creates the `tickets` role and database, and sets up the app. `deploy/it-ticket-system.service` keeps gunicorn running and starts after `postgresql.service`.
+`deploy/cloudformation.yaml` creates the load balancer, the Auto Scaling group, the database, and the secret. `deploy/userdata.sh` installs the app on each instance. It does not install a PostgreSQL server.
 
 
-## Before you launch
+## What the stack creates
 
-`deploy/userdata.sh` clones this testing repository:
+* An internet-facing load balancer. It accepts HTTP on port 80 and forwards to the target group. The target group health check is `GET /health`.
+* An Auto Scaling group of 1 to 3 `t3.micro` instances. Amazon Linux 2023, key pair `vockey`, instance profile `LabInstanceProfile`. Port 80 on an instance is open only to the load balancer. Port 22 is open for SSH.
+* A Secrets Manager secret named `it-ticket-db`. CloudFormation generates the password during the deploy. The template does not contain it.
+* A private PostgreSQL 15 RDS instance, `db.t3.micro`, single-AZ. The master user and database name are both `tickets`. Its security group allows TCP 5432 only from the API instance security group.
 
-```
-REPO_URL="https://github.com/cs390f26/It-Ticketing-System-Final-Phase2.git"
-```
-
-Push before you launch. The instance clones whatever is on GitHub at boot, so unpushed commits are not deployed. The files are placed in `/home/ec2-user/it-ticket-system-monolith` so the systemd unit path stays the same.
-
-Confirm the remote if a push fails:
-
-```bash
-git remote -v
-```
-
-Launch the instance in the learner lab default VPC. The app reaches PostgreSQL at `127.0.0.1`, on the same machine.
+The launch template exports `POSTGRES_HOST`, `POSTGRES_SECRET_ID`, and `AWS_REGION`, then downloads `deploy/userdata.sh` from GitHub `main` and runs it. Push before you deploy. An instance clones whatever is on `main` at boot.
 
 
 ## What userdata.sh does
 
 Cloud-init runs the script once, as root, on first boot. The steps are:
 
-1. Read `POSTGRES_PASSWORD`. It must be set. The script does not contain the password.
-2. Install `python3.12`, `python3.12-pip`, `git`, and PostgreSQL 15 (`postgresql15` and `postgresql15-server`) with `yum`. `python3.12-pip` is required to create the virtualenv. The client package supplies `libpq`, which psycopg loads. Amazon Linux already includes `curl` through `curl-minimal`.
-3. Initialize the data directory. Set `listen_addresses = 'localhost'` and `password_encryption = 'scram-sha-256'`. `pg_hba.conf` allows the local socket via peer auth, and TCP from `127.0.0.1` with a SCRAM password. Other addresses have no allow rule.
-4. Start PostgreSQL. The service name is `postgresql` on Amazon Linux's own packages, or `postgresql-15` when that unit is the one installed.
-5. As the `postgres` operating-system user, create the `tickets` role with `CREATEDB` and the launch password, and create the `tickets` database owned by that role. The role can also connect to the `postgres` maintenance database, which the app uses when it needs to create a database.
-6. Clone `REPO_URL` into `/home/ec2-user/it-ticket-system-monolith`.
-7. Create a virtualenv and install `requirements.txt` plus this project (`pip install -e .`).
-8. Give the whole app directory to `ec2-user`.
-9. Write `/home/ec2-user/it-ticket-system-monolith/.env` with mode 600, owned by `ec2-user`. That file holds the PostgreSQL settings, including `POSTGRES_HOST=127.0.0.1` and `POSTGRES_PASSWORD`. It is not in git.
-10. Retry `scripts/init_db.py` as `ec2-user`. The script creates the tables and loads `data/sample_data.json` when the database is empty.
-11. Set `net.ipv4.ip_unprivileged_port_start=80` so `ec2-user` can listen on port 80. Write the systemd unit, start it, and request `http://127.0.0.1/health`. gunicorn uses one worker and calls `tickets.app:launch()`. The unit reads the env file and does not contain the password.
+1. Require `POSTGRES_HOST`, `POSTGRES_SECRET_ID`, and `AWS_REGION`. The script exits if any of them is missing. It does not read or write the password.
+2. Install `python3.12`, `python3.12-pip`, `git`, and the `postgresql15` client with `yum`. The client supplies `libpq`, which psycopg loads. The PostgreSQL server package is not installed.
+3. Clone `https://github.com/cs390f26/It-Ticketing-System-Final-Phase2.git` into `/home/ec2-user/it-ticket-system-monolith`.
+4. Create a virtualenv and install `requirements.txt` plus this project (`pip install -e .`).
+5. Give the app directory to `ec2-user`.
+6. Write `.env` with mode 600. It holds the RDS endpoint, the secret id, the region, and the database user and name. It does not hold the password.
+7. Let `ec2-user` bind port 80. Install `deploy/it-ticket-system.service`, which starts after `network-online.target` and does not wait for a local database. gunicorn uses one worker and calls `tickets.app:launch()`.
+8. Request `http://127.0.0.1/health`. `launch()` calls Secrets Manager with `LabInstanceProfile`, connects to RDS, and creates the tables. When the database is empty it loads `data/sample_data.json`.
 
-`set -euo pipefail` at the top stops the script at the first failed command. A later step does not run after an earlier one fails.
-
-The instance does not open port 5432. PostgreSQL is not reachable from another machine.
+`set -euo pipefail` at the top stops the script at the first failed command.
 
 
-## Launch in the AWS console
+## Launch
 
-Use an AWS Academy Learner Lab session that is started, with the console open in that session.
+Use an AWS Academy Learner Lab session that is started. The AWS CLI in that session must be using the lab credentials.
 
-* Name the instance `IT ticket system`.
-* AMI: **Amazon Linux 2023**. The script uses `yum`, `python3.12`, `postgresql15-server`, and the `ec2-user` account from that image.
-* Instance type: `t3.micro`.
-* Key pair: `vockey`, so you can SSH if something fails.
-* Network settings: allow **SSH (port 22)** and **HTTP (port 80)**. The app listens on port 80. Leave HTTPS off unless you add a certificate. Do not open port 5432.
-* Storage: keep the default volume.
-* Advanced details, at the bottom: paste `deploy/userdata.sh` into **User data**. The first line must stay `#!/bin/bash`. Cloud-init runs user data as a shell script only when `#!` is the first line. On the next line, before `set -euo pipefail`, set the app password. Do not commit it, and do not put it in the script in git:
+Find the default VPC and two subnets in different Availability Zones, then create the stack:
 
 ```bash
-#!/bin/bash
-export POSTGRES_PASSWORD='the-app-password-you-chose'
+aws cloudformation create-stack \
+  --stack-name it-ticket \
+  --template-body file://deploy/cloudformation.yaml \
+  --parameters \
+    ParameterKey=VpcId,ParameterValue=vpc-YOUR_VPC \
+    ParameterKey=SubnetIdA,ParameterValue=subnet-IN-ONE-AZ \
+    ParameterKey=SubnetIdB,ParameterValue=subnet-IN-ANOTHER-AZ
 ```
 
-`POSTGRES_PASSWORD` is the `tickets` role. The script writes that password into a mode-600 `.env` on the instance.
+RDS takes several minutes. The stack is ready when this prints `CREATE_COMPLETE`:
 
-Boot finishes before the script does. Wait a few minutes, then open `http://PUBLIC_IP/` in a browser. You should see the help desk without using SSH. `http://PUBLIC_IP/health` returns `{"status":"ok"}` when the app can query the database.
+```bash
+aws cloudformation describe-stacks --stack-name it-ticket \
+  --query 'Stacks[0].StackStatus' --output text
+```
 
-The public IP is on the instance details page. It changes if you stop and start the instance.
+Open the `LoadBalancerDNSName` output in a browser. `http://LOAD_BALANCER_DNS/health` returns `{"status":"ok"}` when that instance can query RDS. The RDS hostname is private. It is not a page you can open.
 
 
 ## If it does not come up
 
-SSH in with `vockey` and read the script output:
+SSH to an instance with `vockey` and read the script output:
 
 ```bash
 sudo cat /var/log/cloud-init-output.log
@@ -79,10 +67,9 @@ sudo cat /var/log/cloud-init-output.log
 
 Checks on the instance:
 
-* `systemctl status postgresql` — PostgreSQL status
 * `systemctl status it-ticket-system` — gunicorn status
-* `curl -s http://localhost/health` — the app and the database
+* `curl -s http://localhost/health` — the app and RDS
 * `sudo journalctl -u it-ticket-system -f` — gunicorn logs
 * `sudo systemctl restart it-ticket-system` — restart after a code or config change
 
-PostgreSQL and gunicorn are on this instance. `POSTGRES_HOST` in `/home/ec2-user/it-ticket-system-monolith/.env` stays `127.0.0.1`.
+`.env` should contain `POSTGRES_HOST` set to the RDS endpoint and `POSTGRES_SECRET_ID`. It should not contain `POSTGRES_PASSWORD`. There is no local PostgreSQL service to restart.
